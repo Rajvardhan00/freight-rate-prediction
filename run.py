@@ -12,7 +12,9 @@ import os
 import random
 import subprocess
 import sys
+import time
 import warnings
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
 
@@ -925,6 +927,7 @@ def _run_final_checklist(
 
 
 def main() -> None:
+    t_start = time.perf_counter()
     set_global_seed(RANDOM_SEED)
     reports_dir = Path("reports")
     figures_dir = reports_dir / "figures"
@@ -1286,6 +1289,36 @@ def main() -> None:
         from src.report import generate_all_docs
 
         generate_all_docs(metrics_path=metrics_path, reports_dir=reports_dir)
+
+    # Regenerate README figures deterministically (read-only; touches no predictions)
+    if Path("src/readme_figures.py").is_file():
+        from src.readme_figures import generate_readme_figures
+
+        generate_readme_figures(
+            data_dir="data",
+            metrics_path=metrics_path,
+            figures_dir=figures_dir,
+            print_summary=True,
+        )
+
+    # Write run_info.json so README.md reads runtime from a pipeline-generated artifact
+    import hashlib
+
+    elapsed_sec = int(round(time.perf_counter() - t_start))
+    mins, secs = divmod(elapsed_sec, 60)
+    vp_lf_sha = hashlib.sha256(val_pred_path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    run_info = {
+        "runtime_seconds": elapsed_sec,
+        "runtime_formatted": f"{mins}m{secs:02d}s",
+        "python_version": sys.version.split()[0],
+        "random_seed": RANDOM_SEED,
+        "validation_predictions_lf_sha256": vp_lf_sha,
+        "completed_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "note": "Automatically written by python run.py.",
+    }
+    run_info_path = reports_dir / "run_info.json"
+    run_info_path.write_text(json.dumps(run_info, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print(f"Saved runtime metadata to {run_info_path} ({run_info['runtime_formatted']})", flush=True)
 
 
 if __name__ == "__main__":

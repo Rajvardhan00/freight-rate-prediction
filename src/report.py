@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -367,8 +368,8 @@ def _build_pdf(m: Dict[str, Any], out_pdf: Path) -> None:
     story.append(
         Paragraph(
             "Figure 3: Left — quote_signal skewness flips between +rpm leak (teal), inverted -rpm leak (coral), and pure noise in Aug, Nov, and Dec (slate). "
-            "Right — daily mean log-rate residual (no quote_signal) reveals both a steady linear drift "
-            f"({tg['day_idx_coef_per_day']*100:.3f}%/day, +{tg['day_idx_total_304d']*100:.2f}% over 304 days) and a repeating quarter-end surge "
+            "Right — daily mean log-rate residual (no quote_signal) reveals both an EDA diagnostic Ridge linear drift "
+            f"({tg['day_idx_coef_per_day']*100:.4f}%/day, +{tg['day_idx_total_304d']*100:.2f}% over 304 days; +{(math.exp(61*tg['day_idx_coef_per_day'])-1)*100:.2f}% Oct 31–Dec 31) and a repeating quarter-end surge "
             f"(sharp drops on Apr 1: {tg['quarter_start_day_drops']['2025-04-01']:+.4f}, "
             f"Jul 1: {tg['quarter_start_day_drops']['2025-07-01']:+.4f}, "
             f"Oct 1: {tg['quarter_start_day_drops']['2025-10-01']:+.4f}).",
@@ -623,9 +624,11 @@ def _build_pdf(m: Dict[str, Any], out_pdf: Path) -> None:
     story.append(Paragraph("9. Limitations, Risks & Open Uncertainties", h1))
     story.append(
         Paragraph(
-            "&bull; <b>Linear trend extrapolation:</b> Drift is "
-            f"~{tg['day_idx_coef_per_day']*100:.3f}%/day (+{tg['day_idx_total_304d']*100:.2f}% over Jan–Oct); "
-            "if it flattens in Nov–Dec, predictions carry a small positive bias.<br/>"
+            "&bull; <b>Linear trend extrapolation:</b> EDA diagnostic Ridge drift is "
+            f"{tg['day_idx_coef_per_day']*100:.4f}%/day (+{tg['day_idx_total_304d']*100:.2f}% over Jan–Oct; "
+            f"+{(math.exp(61*tg['day_idx_coef_per_day'])-1)*100:.2f}% extrapolated Oct 31–Dec 31; "
+            "the final model's Huber linear base fits a nearly identical slope on core features). "
+            "If drift flattens in Nov–Dec, predictions carry a small positive bias.<br/>"
             "&bull; <b>December quarter-end:</b> Q4 ramp mirrors Q1–Q3; late-December holiday effects are unobserved.<br/>"
             "&bull; <b>quote_signal regime:</b> Nov–Dec match Aug's zero-skew noise regime; if the hidden target changed "
             "its relationship without changing marginal stats, the model would not capture it.<br/>"
@@ -696,7 +699,7 @@ All figures are read directly from `reports/metrics.json`.
    Pickup and delivery city residual effects have correlation `{tg['pickup_vs_delivery_city_eff_corr']:.4f}` and correlate `{tg['city_eff_vs_lat_corr']:.4f}` with latitude. Because TE-heavy GBDTs under-use latitude/longitude on seen cities, we route the {m['validation_prediction_stats']['cold_start_routing']['n_routed_unseen_city_rows']:,} validation rows touching the {fg['n_new_cities']} unseen cities to a companion coordinate-only Hybrid Blend (NO target encoding), improving unseen-city clean MAE from `${m['unseen_city_stress_test']['final_blend_with_coords_te']['clean']['mae']:.2f}` to `${m['unseen_city_stress_test']['with_coords_no_te']['clean']['mae']:.2f}` in the 8-city stress test.
 
 9. **Unseen-date temporal features: quarter-end surge & linear trend.**
-   We exclude `month` and `day_of_year` because Nov–Dec are unseen. We include `qend_ramp` (observed in Mar, Jun, Sep — generalizes to Dec Q4 end) and linear `day_idx` drift (`{tg['day_idx_coef_per_day']*100:.3f}%/day` across Q1–Q4 start months), validated explicitly via the temporal ablation in `reports/metrics.json`. We assume the Q4 December ramp behaves similarly to Q1–Q3 and the linear drift persists through Nov–Dec (noted as a limitation if it flattens).
+   We exclude `month` and `day_of_year` because Nov–Dec are unseen. We include `qend_ramp` (observed in Mar, Jun, Sep — generalizes to Dec Q4 end) and linear `day_idx` drift (EDA diagnostic Ridge: `{tg['day_idx_coef_per_day']*100:.4f}%/day`, `+{(math.exp(61*tg['day_idx_coef_per_day'])-1)*100:.2f}%` extrapolated Oct 31–Dec 31), validated explicitly via the temporal ablation in `reports/metrics.json`. We assume the Q4 December ramp behaves similarly to Q1–Q3 and the linear drift persists through Nov–Dec (noted as a limitation if it flattens).
 
 10. **December 2025 chart inputs use `validation.csv` daily aggregates (inputs only, no labels).**
     `december_chart_inputs.csv` omits `market_index` and `quote_signal`. As permitted, we use same-date median `market_index` ({dec['dec_mi_min']:.3f}–{dec['dec_mi_max']:.3f}) and same-date mean `quote_signal` ({dec['dec_qs_min']:.3f}–{dec['dec_qs_max']:.3f}) from `validation.csv`. Because the final model drops `quote_signal`, only `market_index` affects the December predictions. Sensitivity against a flat `market_index` baseline is plotted in `reports/figures/december_sensitivity.png`.

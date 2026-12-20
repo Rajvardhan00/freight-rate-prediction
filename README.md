@@ -1,87 +1,142 @@
-# Freight Rate Prediction Challenge (Spotter ML Assessment)
+# Spotter Freight-Rate Prediction Assessment
 
-Complete, reproducible, leak-free solution for predicting freight load rates (`posted_rate`) on future loads (`2025-11-01` to `2025-12-31`) and generating the fixed 31-day December 2025 chart (`Lexington → Fort Wayne`, `360 mi`, `Dry Van`, `32,000 lb`).
+Forecasts freight `posted_rate` for 12,000 future loads (2025-11-01 to 2025-12-31) and the fixed 31-day December chart, achieving forward-validated mean **$31.73 CLEAN MAE** (**$85.86 ALL MAE**).
 
-Every metric below is generated programmatically by `python run.py` and stored in `reports/metrics.json`.
+## The one thing that would have broken this model
 
-## Headline Results (Forward-Chaining Mean: Aug, Sep, Oct 2025)
+![quote_signal regime-switching trap](reports/figures/quote_signal_trap.png)
 
-| Model | MAE_all ($) | RMSE_all ($) | MAPE_all (%) | MdAPE_all (%) | MAE_clean ($) | RMSE_clean ($) | MAPE_clean (%) | MdAPE_clean (%) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **`Blend_LGBM_XGB_Huber` (selected)** | **85.86** | **623.44** | **3.86** | **1.18** | **31.73** | **45.77** | **1.36** | **1.16** |
-| `LGBM_Hybrid_L2_Clean_Tuned` | 85.96 | 623.40 | 3.86 | 1.18 | 31.82 | 45.97 | 1.36 | 1.16 |
-| `XGB_Hybrid_L2_Clean_Tuned` | 85.99 | 623.52 | 3.86 | 1.18 | 31.85 | 45.90 | 1.36 | 1.16 |
-| `Huber_OutliersRemoved` | 90.00 | 623.90 | 4.04 | 1.33 | 35.93 | 52.08 | 1.55 | 1.30 |
-| `LGBM_Pure_L2_Clean` | 93.01 | 625.71 | 4.16 | 1.50 | 38.95 | 56.10 | 1.68 | 1.47 |
-| `XGB_Pure_Huber_AllRows` | 99.81 | 627.65 | 4.44 | 1.70 | 45.81 | 67.97 | 1.96 | 1.67 |
-| `LGBM_Pure_L2_AllRows` | 112.24 | 628.74 | 5.02 | 2.11 | 58.44 | 86.14 | 2.54 | 2.08 |
-| `Baseline_PerMile_Bucket` | 131.58 | 631.53 | 6.10 | 3.10 | 78.05 | 107.38 | 3.62 | 3.04 |
-| `Baseline_LaneEq_Median` | 163.75 | 685.52 | 7.37 | 3.42 | 110.53 | 276.25 | 4.92 | 3.36 |
+`quote_signal` switches monthly across three regimes: in Jan, Feb, Mar, Jun, and Sep it tracks `+rate/mile` (R² 0.992–0.994); in Apr, May, Jul, and Oct it flips to `4.15 - rate/mile` (R² 0.986–0.988); and in Aug (R² 0.0004), Nov (r=+0.017), and Dec (r=+0.005) it is pure noise. A random train/test split would mix leaking months across train and validation and report an artificially strong score from a target leak that disappears in Nov–Dec. Setting `drop_quote_signal=True` removed `quote_signal` and all of its interaction columns from the feature matrix, outlier detector, and linear base. On the noise-regime August fold (`F1_Aug`), dropping it reduced LightGBM clean MAE from $36.73 to $28.57 (ALL MAE from $86.87 to $78.89).
 
-- **Primary metric:** Mean forward-fold **ALL-row MAE** (robust to the ~1.41% symmetric `±1.2` log-unit label-noise outliers that dominate RMSE, while directly interpretable in dollars).
-- **Selected blend weights:** `LGBM_Hybrid_L2_Clean_Tuned = 0.561`, `XGB_Hybrid_L2_Clean_Tuned = 0.439`, `Huber_OutliersRemoved = 0.000`.
-- **Cold-start routing:** The 1,447 validation rows touching the 8 unseen cities (`Allentown`, `Charlotte`, `Chicago`, `Jackson`, `Knoxville`, `Laredo`, `Norfolk`, `San Diego`) are routed to a companion coordinate-only Hybrid Blend (no target encoding), improving unseen-city clean MAE from **$47.45** to **$34.68** (1.43% MAPE) in our 8-city stress test.
-- **Key data discovery:** `quote_signal` switches monthly between `+1.00 * (posted_rate / distance) + noise` (Jan, Feb, Mar, Jun, Sep), `4.15 - (posted_rate / distance) + noise` (Apr, May, Jul, Oct), and pure noise in **August**, **November**, and **December**. Excluding `quote_signal` lowered `F1_Aug` clean MAE from **$36.73** to **$28.57** and avoids injecting spurious noise into Nov–Dec predictions.
+## Results at a glance
 
-## Repository Structure
+ALL includes every load in the fold (including corrupted label outliers); CLEAN excludes rows with `|OOF Huber residual| > 0.5`.
 
-```
-.
-├── data/
-│   ├── train_test.csv                    # 48,000 labeled rows (2025-01-01..2025-10-31)
-│   ├── validation.csv                    # 12,000 unlabeled rows (2025-11-01..2025-12-31)
-│   ├── validation_predictions_template.csv
-│   └── december_chart_inputs.csv         # Completed 31-row fixed December inputs (7 cols)
-├── src/
-│   ├── __init__.py                       # Global seed (42)
-│   ├── data.py                           # Schema checks, haversine, leak-free cleaning
-│   ├── eda.py                            # Fact verification (A–I) & EDA figures
-│   ├── features.py                       # FoldFeatureEngineer (shared city/lane OOF TE)
-│   ├── models.py                         # Baselines, Ridge/Huber, DetrendedGBDT
-│   ├── validate.py                       # Forward-chaining folds & OOF outlier detection
-│   └── report.py                         # Generates report.pdf, assumptions.md, loom_script.md
-├── tests/
-│   └── test_outputs.py                   # Contract, cleaning, leakage & fallback tests
-├── reports/
-│   ├── metrics.json                      # Single source of truth for all reported numbers
-│   ├── report.pdf                        # Full report including candidate_december.png
-│   ├── assumptions.md                    # Complete list of modeling & cleaning assumptions
-│   ├── loom_script.md                    # ~350-word (2–3 min) Loom walkthrough script
-│   └── figures/                          # All EDA and diagnostic plots
-├── scorer_results/
-│   └── candidate_december.png            # Official chart generated by unmodified score.py
-├── run.py                                # End-to-end reproducible pipeline
-├── score.py                              # Unmodified Spotter validation/chart script
-├── validation_predictions.csv            # Final 12,000 predictions (load_id,predicted_rate)
-├── requirements.txt                      # Exact pinned versions
-└── Freight_Rate_ML_Assessment.pdf
+| Model / Split | ALL MAE | CLEAN MAE | ALL MAPE | CLEAN MAPE |
+|---|---:|---:|---:|---:|
+| `Blend_LGBM_XGB_Huber` — `F1_Aug` | $78.80 | $28.49 | 3.69% | 1.24% |
+| `Blend_LGBM_XGB_Huber` — `F2_Sep` | $82.88 | $31.45 | 3.42% | 1.35% |
+| `Blend_LGBM_XGB_Huber` — `F3_Oct` | $95.92 | $35.24 | 4.47% | 1.49% |
+| **`Blend_LGBM_XGB_Huber` — Mean (Aug–Oct)** | $85.86 | $31.73 | 3.86% | 1.36% |
+| `Baseline_PerMile_Bucket` — Mean (Aug–Oct) | $131.58 | $78.05 | 6.10% | 3.62% |
+| `Baseline_LaneEq_Median` — Mean (Aug–Oct) | $163.75 | $110.53 | 7.37% | 4.92% |
+| `LGBM_Hybrid_L2_Clean_Nested` — Nested `F3_Oct` (gap +$0.59 / +$0.59) | $96.51 | $35.83 | 4.49% | 1.52% |
+
+Selected blend weights (`run.py`): LightGBM `0.561`, XGBoost `0.439`, Huber `0.000`.
+
+![Forward-chaining MAE by fold](reports/figures/error_by_fold.png)
+
+## How the pipeline works
+
+```mermaid
+flowchart LR
+    A["data/*.csv<br/>load_raw_data (src/data.py)"] --> B["Cleaning & flags<br/>clean_frame (src/data.py)"]
+    B --> C["LOMO OOF outlier flag<br/>detect_oof_outliers (src/validate.py)"]
+    C --> D["Features & OOF city/lane TE<br/>FoldFeatureEngineer (src/features.py)"]
+    D --> E["Huber linear base<br/>DetrendedGBDT._fit_base (src/models.py)"]
+    E --> F["Residual GBDTs<br/>DetrendedGBDT lightgbm/xgboost (src/models.py)"]
+    F --> G["Convex blend<br/>_optimize_blend_weights (run.py)"]
+    G --> H["Unseen-city router<br/>va_new_mask fallback (run.py)"]
+    H --> I["Outputs & check<br/>validation_predictions.csv / score.py"]
 ```
 
-## Setup & Reproduce End-to-End
+## December chart
+
+![December 2025 predicted load rate](scorer_results/candidate_december.png)
+
+For the fixed lane (`Lexington` to `Fort Wayne`, `Dry Van`, `360` mi, `32,000` lb), predictions run from $840.41 on Dec 1 to $890.22 on Dec 31 (mean $866.41), with the weekly wave driven by the December daily median `market_index` from `validation.csv` (range 0.829–1.045, r=0.62). The upward end-of-month slope combines the final model Huber linear base `day_idx` drift (+1.20% from Oct 31 to Dec 31, `coef=0.000195/day`; EDA diagnostic Ridge in `src/eda.py` / `report.pdf`: +1.22%, `coef=0.000199/day`) with the repeating quarter-end `qend_ramp`; switching `qend_ramp` and `is_qend_month` off on Dec 31 drops the final-blend prediction from $890.22 to $863.19 (-$27.03, -3.13%).
+
+## Other data issues found
+
+<details>
+<summary>Corrupted target labels (677 train rows, 1.41%)</summary>
+
+Month-blocked OOF Huber residuals (without `quote_signal`) show a clean gap between max inlier `|r| = 0.2107` and min outlier `|r| = 0.7747`. At threshold `|r| > 0.5`, 677 rows (340 positive, 337 negative) are flagged with median `|r| = 1.229` (corruption factor `3.42x`). Thresholds 0.4, 0.5, 0.6, 0.7 flag the exact same count; outliers are removed from final training only (47,323 kept).
+
+</details>
+
+<details>
+<summary>Weight anomalies (missing: 300 train / 165 val; negative: 292 / 145; capped: 1,204 / 301)</summary>
+
+Weights reach `-47,500` lb with exactly 1,204 train rows (2.51%) and 301 validation rows (2.51%) at `|47,500|` lb. We take `|weight|`, impute missing values with the train-only median (`31,496.0` lb), and retain `weight_was_negative`, `weight_missing`, and `weight_capped` flags.
+
+</details>
+
+<details>
+<summary>market_index level shift (train mean 1.083 vs val mean 0.927) and imputation (374 / 249 missing)</summary>
+
+`market_index` behaves as a daily series (within-day std `0.0250` train, `0.0248` val) with 374 missing values in train and 249 in validation (`0` / `0` empty dates). Missing values are imputed with the same-date median of other loads, and `DetrendedGBDT` fits a Huber linear base before trees to handle level shifts safely.
+
+</details>
+
+<details>
+<summary>Unseen cities (8 new cities touching 1,447 validation rows, 12.06%)</summary>
+
+Validation introduces 8 cities not in train (`Allentown`, `Charlotte`, `Chicago`, `Jackson`, `Knoxville`, `Laredo`, `Norfolk`, `San Diego`). In an 8-city stress test (12,562 held-out rows), routing unseen cities to a coordinate-only Hybrid Blend (no target encoding) cut clean MAE from $47.45 to $34.68 (ALL MAE $90.03 to $77.40).
+
+</details>
+
+<details>
+<summary>Noisy city coordinates (Boston lon=-69.5, max distance/haversine=9.64)</summary>
+
+Coordinates are constant per city (within-city std `0.0`), but clamped at longitude `-69.5` (Boston, Providence) with 22 rows having `distance / haversine > 2` (median `1.182`). They still capture regional pricing (`r=-0.840` with city effect) and are used alongside road distance and geometric ratios.
+
+</details>
+
+## Validation design
+
+| Fold | Train range (rows) | Validation range (rows) |
+|---|---|---|
+| `F1_Aug` | `2025-01-01..2025-07-31` (33,718) | `2025-08-01..2025-08-31` (4,759) |
+| `F2_Sep` | `2025-01-01..2025-08-31` (38,477) | `2025-09-01..2025-09-30` (4,670) |
+| `F3_Oct` | `2025-01-01..2025-09-30` (43,147) | `2025-10-01..2025-10-31` (4,853) |
+
+Inside each fold, weight median imputation, LOMO OOF outlier flags, Huber linear base, and 5-fold date-blocked city/lane residual encodings are fitted strictly on the training split with zero future data. Optuna tuning and blend weights used `[F1_Aug, F2_Sep, F3_Oct]`; the isolated nested check tuned only on Jan–Sep inner folds (`N1_Jul, N2_Aug, N3_Sep`) and evaluated once on `F3_Oct`, yielding **$96.51 ALL MAE** / **$35.83 CLEAN MAE** (gap +$0.59 / +$0.59 vs the in-CV blend).
+
+## Limitations and what I would do next
+
+- **Quarter-end ramp assumption:** `qend_ramp` is assumed to repeat in December as observed in Mar, Jun, and Sep; switching it off reduces Dec 31 by $27.03 (-3.13%).
+- **Hidden final metric:** Spotter's scoring metric is undisclosed; the model minimizes ALL-row MAE because RMSE is dominated by the 1.41% corrupted labels.
+- **Trend extrapolation:** The final model Huber linear base (`DetrendedGBDT._fit_base`) extrapolates `day_idx` linearly Oct 31 to Dec 31 (+1.20%; EDA diagnostic Ridge in `src/eda.py` / `report.pdf`: +1.22%); if rates flatten in Q4, a damped trend would reduce drift risk.
+- **Unseen-city proxy:** The stress test holds out 8 random training cities; actual unseen validation cities may sit in different geographic regions.
+- **Next steps:** Test damped/piecewise trend curves, add holiday/calendar checks if multi-year history becomes available, and revisit `quote_signal` only if upstream schema guarantees stabilize.
+
+## Reproduce
 
 Place the four provided files in `./data/` (`train_test.csv`, `validation.csv`, `validation_predictions_template.csv`, `december_chart_inputs.csv`) before running.
 
 ```bash
 python -m venv .venv
-# Windows PowerShell:
-.\.venv\Scripts\Activate.ps1
-# macOS / Linux:
-# source .venv/bin/activate
-
+.\.venv\Scripts\Activate.ps1   # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 python run.py
-```
-
-`python run.py` reproduces everything from `data/`: EDA & fact verification, ablations, forward-chaining model comparison, Optuna tuning, unseen-city stress test, final retraining on all 48,000 rows (after LOMO OOF outlier filtering), `validation_predictions.csv`, `data/december_chart_inputs.csv`, official `score.py` execution (`scorer_results/candidate_december.png`), `reports/metrics.json`, `reports/report.pdf`, `reports/assumptions.md`, `reports/loom_script.md`, and the automated PASS/FAIL checklist.
-
-### Run Official Scorer Standalone
-
-```bash
+pytest -v tests/test_outputs.py
 python score.py --predictions validation_predictions.csv --december-predictions data/december_chart_inputs.csv
 ```
 
-### Run Tests
+- Latest measured full `python run.py` runtime (`reports/run_info.json`): `10m42s` (Python `3.12.2`, seed `42`).
+- LF-normalized SHA256 of `validation_predictions.csv`: `65d9dd7615d51bb102956d68f09f0607af193ad5be836fdd97fac378c5a85b7d`
 
-```bash
-pytest -v tests/test_outputs.py
-```
+## Repository map
+
+- `.gitattributes` — Line-ending normalization (LF for text, binary for PDF/PNG)
+- `.gitignore` — Excludes raw `data/*.csv`, assessment PDF, `.venv*`, and caches
+- `README.md` — This overview, findings, reproduction steps, and deliverables map
+- `reports/` — `metrics.json`, `run_info.json`, `report.pdf`, `assumptions.md`, `loom_script.md`, and `figures/`
+- `requirements.txt` — Exact pinned Python package versions
+- `run.py` — End-to-end pipeline: EDA, ablations, CV, tuning, predictions, scorer, docs
+- `score.py` — Unmodified Spotter validator and December chart generator
+- `scorer_results/` — `candidate_december.png` generated by `score.py`
+- `src/` — Modules: `data.py`, `eda.py`, `features.py`, `models.py`, `validate.py`, `report.py`, `readme_figures.py`
+- `tests/` — `test_outputs.py` contract, cleaning, leakage, and fallback tests
+- `validation_predictions.csv` — Final predictions for the validation set (`load_id,predicted_rate`)
+
+## Deliverables
+
+| Assessment requirement | Path |
+|---|---|
+| Reproducible code & dependencies | `run.py`, `src/`, `tests/`, `requirements.txt` |
+| Validation predictions | `validation_predictions.csv` |
+| December chart inputs & plot | `data/december_chart_inputs.csv` (local), `scorer_results/candidate_december.png` |
+| Technical report (with chart) | `reports/report.pdf` |
+| Assumptions log & Loom script | `reports/assumptions.md`, `reports/loom_script.md` |
