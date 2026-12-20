@@ -114,7 +114,7 @@ pytest -v tests/test_outputs.py
 python score.py --predictions validation_predictions.csv --december-predictions data/december_chart_inputs.csv
 ```
 
-- Latest measured full `python run.py` runtime (`reports/run_info.json`): `10m42s` (Python `3.12.2`, seed `42`).
+- Latest measured full `python run.py` runtime (`reports/run_info.json`): `14m02s` (Python `3.12.2`, seed `42`).
 - LF-normalized SHA256 of `validation_predictions.csv`: `65d9dd7615d51bb102956d68f09f0607af193ad5be836fdd97fac378c5a85b7d`
 
 ## Repository map
