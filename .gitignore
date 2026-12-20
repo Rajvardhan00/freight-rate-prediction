@@ -1,0 +1,32 @@
+# Raw assessment data & prompt PDF (place the 4 CSVs in ./data/ manually)
+data/*.csv
+Freight_Rate_ML_Assessment.pdf
+
+# Python / virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv*
+venv/
+.pytest_cache/
+
+# Scorer / tool caches
+scorer_results/.cache/
+*.cache
+
+# Large temp / serialized files
+*.tmp
+*.bak
+*.swp
+*.log
+*.pkl
+*.joblib
+*.parquet
+.cache/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
