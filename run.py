@@ -1127,6 +1127,8 @@ def main() -> None:
     )
     dec_path = Path("data/december_chart_inputs.csv")
     dec_save.to_csv(dec_path, index=False)
+    dec_report_path = reports_dir / "december_predictions.csv"
+    dec_save.to_csv(dec_report_path, index=False)
 
     # Save December stats for reporting (including exact daily market_index & quote_signal inputs used)
     dec_mi_series = dec_enriched["market_index"].to_numpy(dtype=float)
