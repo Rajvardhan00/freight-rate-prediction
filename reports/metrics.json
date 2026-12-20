@@ -3853,6 +3853,61 @@
       }
     ]
   },
+  "nested_october_check": {
+    "description": "Tuned strictly on Jan-Sep inner folds (N1_Jul, N2_Aug, N3_Sep) with zero October data; frozen and evaluated once on F3_Oct.",
+    "inner_folds": [
+      "N1_Jul",
+      "N2_Aug",
+      "N3_Sep"
+    ],
+    "outer_holdout_fold": "F3_Oct",
+    "model": "LGBM_Hybrid_L2_Clean_Nested",
+    "n_trials": 12,
+    "inner_best_mae_all": 84.75800132977265,
+    "frozen_params": {
+      "n_estimators": 350,
+      "learning_rate": 0.06735238660775507,
+      "num_leaves": 61,
+      "min_child_samples": 64,
+      "subsample": 0.6769501391060987,
+      "colsample_bytree": 0.8184213156227518,
+      "reg_alpha": 0.11619520795792408,
+      "reg_lambda": 7.715058671820158
+    },
+    "all": {
+      "mae": 96.51023271870713,
+      "rmse": 647.1782827304087,
+      "mape": 4.494706147083593,
+      "mdape": 1.350433941721435,
+      "n": 4853
+    },
+    "clean": {
+      "mae": 35.83137670141686,
+      "rmse": 51.30906964348337,
+      "mape": 1.520137144455508,
+      "mdape": 1.3217979329938938,
+      "n": 4773
+    },
+    "in_cv_headline_f3_oct": {
+      "model": "Blend_LGBM_XGB_Huber",
+      "all": {
+        "mae": 95.91616152919856,
+        "rmse": 646.8949114159548,
+        "mape": 4.469060871382492,
+        "mdape": 1.31186480711363,
+        "n": 4853
+      },
+      "clean": {
+        "mae": 35.24251813906904,
+        "rmse": 50.54282555044515,
+        "mape": 1.4928996496485105,
+        "mdape": 1.286907837190621,
+        "n": 4773
+      }
+    },
+    "gap_all_mae": 0.5940711895085684,
+    "gap_clean_mae": 0.5888585623478164
+  },
   "unseen_city_stress_test": {
     "holdout_cities": [
       "Bakersfield",
@@ -4299,60 +4354,5 @@
         "detail": "Verified by architecture + tests/test_outputs.py"
       }
     ]
-  },
-  "nested_october_check": {
-    "description": "Tuned strictly on Jan-Sep inner folds (Jul, Aug, Sep) with zero October data; frozen and evaluated once on F3_Oct.",
-    "inner_folds": [
-      "N1_Jul",
-      "N2_Aug",
-      "N3_Sep"
-    ],
-    "outer_holdout_fold": "F3_Oct",
-    "model": "LGBM_Hybrid_L2_Clean_Nested",
-    "n_trials": 12,
-    "inner_best_mae_all": 84.75800132977265,
-    "frozen_params": {
-      "n_estimators": 350,
-      "learning_rate": 0.06735238660775507,
-      "num_leaves": 61,
-      "min_child_samples": 64,
-      "subsample": 0.6769501391060987,
-      "colsample_bytree": 0.8184213156227518,
-      "reg_alpha": 0.11619520795792408,
-      "reg_lambda": 7.715058671820158
-    },
-    "all": {
-      "mae": 96.51023271870713,
-      "rmse": 647.1782827304087,
-      "mape": 4.494706147083593,
-      "mdape": 1.350433941721435,
-      "n": 4853
-    },
-    "clean": {
-      "mae": 35.83137670141686,
-      "rmse": 51.30906964348337,
-      "mape": 1.520137144455508,
-      "mdape": 1.3217979329938938,
-      "n": 4773
-    },
-    "in_cv_headline_f3_oct": {
-      "model": "Blend_LGBM_XGB_Huber",
-      "all": {
-        "mae": 95.91616152919856,
-        "rmse": 646.8949114159548,
-        "mape": 4.469060871382492,
-        "mdape": 1.31186480711363,
-        "n": 4853
-      },
-      "clean": {
-        "mae": 35.24251813906904,
-        "rmse": 50.54282555044515,
-        "mape": 1.4928996496485105,
-        "mdape": 1.286907837190621,
-        "n": 4773
-      }
-    },
-    "gap_all_mae": 0.5940711895085684,
-    "gap_clean_mae": 0.5888585623478164
   }
 }

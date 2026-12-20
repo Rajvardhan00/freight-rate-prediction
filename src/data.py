@@ -63,6 +63,20 @@ def haversine_miles(
 def load_raw_data(data_dir: Path | str = "data") -> Dict[str, pd.DataFrame]:
     """Load all assessment CSV files with strict schema validation."""
     d = Path(data_dir)
+    required = [
+        "train_test.csv",
+        "validation.csv",
+        "validation_predictions_template.csv",
+        "december_chart_inputs.csv",
+    ]
+    missing = [name for name in required if not (d / name).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"Missing required data file(s) in {d}: {', '.join(missing)}. "
+            "Place the four provided files in ./data/ (train_test.csv, validation.csv, "
+            "validation_predictions_template.csv, december_chart_inputs.csv) before running."
+        )
+
     train = pd.read_csv(d / "train_test.csv")
     val = pd.read_csv(d / "validation.csv")
     template = pd.read_csv(d / "validation_predictions_template.csv")

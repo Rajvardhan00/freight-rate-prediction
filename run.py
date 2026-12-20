@@ -737,6 +737,131 @@ def _save_diagnostic_plots(
     return saved
 
 
+def _run_nested_october_check(
+    raw_train: pd.DataFrame,
+    selected_model_name: str,
+    best_model_entry: Dict[str, Any],
+    n_trials: int = 12,
+) -> Dict[str, Any]:
+    """Isolated nested validation check: tune strictly on Jan-Sep inner folds (no Oct),
+    freeze hyperparameters, and evaluate once on F3_Oct. Shares zero state with final model.
+    """
+    import lightgbm as lgb
+    from sklearn.linear_model import HuberRegressor
+    from sklearn.preprocessing import StandardScaler
+    from src.models import CORE_LINEAR_COLS
+
+    inner_specs = [
+        ("N1_Jul", "2025-06-30", "2025-07-01", "2025-07-31"),
+        ("N2_Aug", "2025-07-31", "2025-08-01", "2025-08-31"),
+        ("N3_Sep", "2025-08-31", "2025-09-01", "2025-09-30"),
+    ]
+    n_pre = []
+    for name, te, vs, ve in inner_specs:
+        t_m = (raw_train["date"] <= pd.Timestamp(te)).to_numpy()
+        v_m = (
+            (raw_train["date"] >= pd.Timestamp(vs))
+            & (raw_train["date"] <= pd.Timestamp(ve))
+        ).to_numpy()
+        tr_c, va_c, tr_o, _, _ = prepare_fold(raw_train, t_m, v_m, outlier_threshold=0.5)
+        y_tr_l = np.log(tr_c[TARGET_COL].to_numpy(dtype=float))
+        fe_n = FoldFeatureEngineer(
+            drop_quote_signal=True, include_qend=True, include_trend=True, random_state=RANDOM_SEED
+        )
+        Xt = fe_n.fit_transform(tr_c, y_tr_l)
+        Xv = fe_n.transform(va_c)
+        kp = ~tr_o
+        b_cols = [c for c in CORE_LINEAR_COLS if c in Xt.columns]
+        sc = StandardScaler()
+        Xs_tr = sc.fit_transform(Xt.iloc[kp][b_cols].to_numpy(dtype=float))
+        Xs_va = sc.transform(Xv[b_cols].to_numpy(dtype=float))
+        hub = HuberRegressor(alpha=1e-2, epsilon=1.35, max_iter=300, tol=1e-4).fit(Xs_tr, y_tr_l[kp])
+        n_pre.append(
+            {
+                "name": name,
+                "X_tr_k": Xt.iloc[kp],
+                "X_va": Xv,
+                "resid_tr_k": y_tr_l[kp] - hub.predict(Xs_tr),
+                "base_va": hub.predict(Xs_va),
+                "y_va": va_c[TARGET_COL].to_numpy(dtype=float),
+            }
+        )
+
+    def _obj(trial: optuna.Trial) -> float:
+        p = {
+            "objective": "regression",
+            "n_estimators": trial.suggest_int("n_estimators", 250, 750, step=100),
+            "learning_rate": trial.suggest_float("learning_rate", 0.025, 0.08, log=True),
+            "num_leaves": trial.suggest_int("num_leaves", 15, 63),
+            "min_child_samples": trial.suggest_int("min_child_samples", 20, 80),
+            "subsample": trial.suggest_float("subsample", 0.65, 0.95),
+            "subsample_freq": 1,
+            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 0.95),
+            "reg_alpha": trial.suggest_float("reg_alpha", 0.05, 3.0, log=True),
+            "reg_lambda": trial.suggest_float("reg_lambda", 0.2, 10.0, log=True),
+            "random_state": RANDOM_SEED,
+            "n_jobs": -1,
+            "verbose": -1,
+        }
+        return float(
+            np.mean(
+                [
+                    compute_metrics(
+                        it["y_va"],
+                        np.exp(it["base_va"] + lgb.LGBMRegressor(**p).fit(it["X_tr_k"], it["resid_tr_k"]).predict(it["X_va"])),
+                    )["mae"]
+                    for it in n_pre
+                ]
+            )
+        )
+
+    study = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=RANDOM_SEED))
+    study.optimize(_obj, n_trials=n_trials, show_progress_bar=False)
+    frozen_p = dict(study.best_params)
+
+    f_oct = FORWARD_FOLDS[2]
+    tm = (raw_train["date"] <= pd.Timestamp(f_oct.train_end)).to_numpy()
+    vm = (
+        (raw_train["date"] >= pd.Timestamp(f_oct.val_start))
+        & (raw_train["date"] <= pd.Timestamp(f_oct.val_end))
+    ).to_numpy()
+    tr_o, va_o, tr_out, va_out_eval, _ = prepare_fold(raw_train, tm, vm, outlier_threshold=0.5)
+    y_tr_o = np.log(tr_o[TARGET_COL].to_numpy(dtype=float))
+    y_va_o = va_o[TARGET_COL].to_numpy(dtype=float)
+    fe_o = FoldFeatureEngineer(
+        drop_quote_signal=True, include_qend=True, include_trend=True, random_state=RANDOM_SEED
+    )
+    Xt_o = fe_o.fit_transform(tr_o, y_tr_o)
+    Xv_o = fe_o.transform(va_o)
+    kp_o = ~tr_out
+    mod_o = DetrendedGBDT("lightgbm", "l2", "linear_base", params=frozen_p, random_state=RANDOM_SEED).fit(
+        Xt_o.iloc[kp_o], y_tr_o[kp_o]
+    )
+    pred_o = np.exp(mod_o.predict_log(Xv_o))
+
+    nm_all = compute_metrics(y_va_o, pred_o)
+    nm_cln = compute_metrics(y_va_o[~va_out_eval], pred_o[~va_out_eval])
+    in_cv_oct = next(f for f in best_model_entry["folds"] if f["name"] == "F3_Oct")
+    return {
+        "description": "Tuned strictly on Jan-Sep inner folds (N1_Jul, N2_Aug, N3_Sep) with zero October data; frozen and evaluated once on F3_Oct.",
+        "inner_folds": [s[0] for s in inner_specs],
+        "outer_holdout_fold": "F3_Oct",
+        "model": "LGBM_Hybrid_L2_Clean_Nested",
+        "n_trials": n_trials,
+        "inner_best_mae_all": float(study.best_value),
+        "frozen_params": frozen_p,
+        "all": nm_all,
+        "clean": nm_cln,
+        "in_cv_headline_f3_oct": {
+            "model": selected_model_name,
+            "all": in_cv_oct["all"],
+            "clean": in_cv_oct["clean"],
+        },
+        "gap_all_mae": float(nm_all["mae"] - in_cv_oct["all"]["mae"]),
+        "gap_clean_mae": float(nm_cln["mae"] - in_cv_oct["clean"]["mae"]),
+    }
+
+
 def _print_comparison_table(results: List[Dict[str, Any]]) -> None:
     print("\n=== FORWARD-CHAINING MODEL COMPARISON (Mean of F1_Aug, F2_Sep, F3_Oct) ===")
     header = (
@@ -1072,6 +1197,40 @@ def main() -> None:
     if scorer_proc.returncode != 0:
         print(scorer_proc.stderr.strip())
 
+    # Isolated nested October check (runs AFTER final predictions; touches zero final-model state)
+    print("Computing isolated nested October check (Jan-Sep inner folds -> frozen F3_Oct)...", flush=True)
+    nested_october_res = _run_nested_october_check(
+        raw_train=raw_train,
+        selected_model_name=selected_model_name,
+        best_model_entry=best_model_entry,
+        n_trials=12,
+    )
+
+    # Derived reporting-only fields so src/report.py contains zero hardcoded prose literals
+    from src.data import WEIGHT_CAP
+
+    fh_rep = eda["fact_h_label_noise"]
+    fh_rep["corruption_factor_exp_median_abs_r"] = float(np.exp(fh_rep["huber_oof_outlier_abs_median"]))
+    _base_cnt = int(fh_rep["by_threshold"]["0.5"]["count"])
+    fh_rep["thresholds_matching_0_5_count"] = [
+        k for k, v in fh_rep["by_threshold"].items() if int(v["count"]) == _base_cnt
+    ]
+    _regs = eda["fact_e_quote_signal"]["monthly_regimes"]
+    _pos_r = [r for r in _regs if r["regime"] == "positive_rpm_leak"]
+    _neg_r = [r for r in _regs if r["regime"] == "inverted_rpm_leak"]
+    eda["fact_e_quote_signal"]["regime_summary"] = {
+        "pos_months_count": len(_pos_r),
+        "neg_months_count": len(_neg_r),
+        "pos_r2_min": float(min(r["r2_qs_from_rpm"] for r in _pos_r)),
+        "pos_r2_max": float(max(r["r2_qs_from_rpm"] for r in _pos_r)),
+        "pos_slope_mean": float(np.mean([r["coef_rpm"] for r in _pos_r])),
+        "neg_r2_min": float(min(r["r2_qs_from_rpm"] for r in _neg_r)),
+        "neg_r2_max": float(max(r["r2_qs_from_rpm"] for r in _neg_r)),
+        "neg_slope_mean": float(np.mean([r["coef_rpm"] for r in _neg_r])),
+        "neg_intercept_mean": float(np.mean([r["intercept"] for r in _neg_r])),
+    }
+    eda["fact_c_weight"]["weight_cap_lb"] = float(WEIGHT_CAP)
+
     chart_path = Path("scorer_results/candidate_december.png")
     metrics_path = reports_dir / "metrics.json"
 
@@ -1101,6 +1260,7 @@ def main() -> None:
             "summary": best_model_entry["summary"],
             "folds": best_model_entry["folds"],
         },
+        "nested_october_check": nested_october_res,
         "unseen_city_stress_test": unseen_city_res,
         "feature_importance_top25": dict(
             sorted(fi.items(), key=lambda kv: kv[1], reverse=True)[:25]
