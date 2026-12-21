@@ -18,7 +18,7 @@ All figures are read directly from `reports/metrics.json`.
 5. **Missing `market_index` shares the same-date market level.**
    Because within-day std is small (`0.0250` train, `0.0248` val), missing `market_index` values are imputed with the same-date median of the other loads on that date (linearly interpolated across adjacent dates if a date has zero observed values). No labels are used.
 
-6. **Extreme LOMO OOF log-linear residuals (`|r| > 0.5`) are label-entry errors.**
+6. **Extreme leave-one-month-out OOF log-linear residuals (`|r| > 0.5`) are label-entry errors.**
    Excluding `quote_signal`, there is an empty separation gap between max inlier `|r| = 0.2107` and min outlier `|r| = 0.7747`. The 677 flagged rows (1.41%, median `|r| = 1.229`, corruption factor `3.42x`) are symmetric and spread across months, equipment, and distance quartiles. We compare training with all rows vs outliers removed vs robust loss on forward folds and never drop any validation rows.
 
 7. **`quote_signal` is pure noise in Nov–Dec 2025 (matching Aug 2025).**
